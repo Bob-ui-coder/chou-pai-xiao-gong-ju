@@ -952,16 +952,22 @@ return arr;
 
 function doDraw() {
 drawBtn.disabled = true;
+drawBtn.textContent = "正在洗牌…";
 deckVisual.classList.add("shuffling");
 var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 setTimeout(function () {
 deckVisual.classList.remove("shuffling");
-drawBtn.disabled = false;
 var picked = shuffle(DECK.slice()).slice(0, selectedCount);
 var positions = POSITIONS[selectedCount];
 var cards = picked.map(function (card, i) {
 return { card: card, reversed: Math.random() < 0.5, pos: positions[i]};
 });
+// 只加载这次抽到的几张牌的图（不等 78 张全预加载完），12 秒兜底，超时也先出结果
+var ensure = window.__ensureCardImgs ? window.__ensureCardImgs(cards) : Promise.resolve();
+var timeout = new Promise(function (res) { setTimeout(res, 12000); });
+Promise.race([ensure, timeout]).then(function () {
+drawBtn.disabled = false;
+drawBtn.textContent = "洗 牌 抽 牌";
 currentDraw = {
 question: questionEl.value.trim(),
 time: new Date(),
@@ -972,6 +978,7 @@ renderDraw(currentDraw);
 renderHistory();
 $("redrawRow").style.display = "block";
 $("resultPanel").scrollIntoView({ behavior: reduce? "auto": "smooth", block: "start"});
+});
 }, reduce? 60: 750);
 }
 drawBtn.addEventListener("click", doDraw);
@@ -1690,24 +1697,38 @@ send();
 
 <script>
 // ---- text-variant image loader: .b64 files -> blob URLs ----
+// 关键修法：按钮不再等 78 张牌全预加载完才启用。以前是顺序加载，某一张图请求卡住或失败，
+// 整个队列就断了，按钮永远是禁用状态，点了也没反应。现在按钮一打开就能点，抽牌时只加载
+// 抽到的那几张牌的图；后台预加载只是顺带做，一张图坏了也不影响其他牌和按钮。
 (function () {
-  var btn = document.getElementById("drawBtn");
-  if (btn) btn.disabled = true;
+  function fetchText(u, timeoutMs) {
+    return new Promise(function (resolve) {
+      var done = false;
+      var t = setTimeout(function () { if (!done) { done = true; resolve(""); } }, timeoutMs || 15000);
+      fetch(u).then(function (r) { return r.ok ? r.text() : ""; }).then(function (txt) {
+        if (!done) { done = true; clearTimeout(t); resolve(txt); }
+      }).catch(function () { if (!done) { done = true; clearTimeout(t); resolve(""); } });
+    });
+  }
   function loadOne(c) {
-    function get(u) { return fetch(u).then(function (r) { return r.ok ? r.text() : ""; }); }
-    return Promise.all([get(c.img + ".b64.1"), get(c.img + ".b64.2")]).then(function (parts) {
+    if (c._imgReady) return c._imgReady;
+    c._imgReady = Promise.all([fetchText(c.img + ".b64.1"), fetchText(c.img + ".b64.2")]).then(function (parts) {
       var b64 = (parts[0] || "") + (parts[1] || "");
+      if (!b64) throw new Error("empty");
       var bin = atob(b64.replace(/\s+/g, ""));
       var bytes = new Uint8Array(bin.length);
       for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       c.img = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
-    });
+    }).catch(function () { /* 单张图加载失败不中断：保留原路径，牌名文字照常显示 */ });
+    return c._imgReady;
   }
+  // 抽牌时调用：只加载本次抽到的牌
+  window.__ensureCardImgs = function (cards) {
+    return Promise.all(cards.map(function (item) { return loadOne(item.card); }));
+  };
+  // 后台顺带预加载其余的牌，不阻塞按钮，单张失败不中断队列
   var queue = Promise.resolve();
   DECK.forEach(function (c) { queue = queue.then(function () { return loadOne(c); }); });
-  queue.then(function () { if (btn) btn.disabled = false; }).catch(function (e) {
-    alert("牌面图加载失败，请刷新再试（" + e.message + "）");
-  });
 })();
 </script>
 
