@@ -975,6 +975,8 @@ cards: cards
 };
 drawHistory.unshift(currentDraw);
 renderDraw(currentDraw);
+// 填了问题才调后端拿真 AI 版话题解读；先显示的本地话题版不等人、不卡住
+if (currentDraw.question) fetchBackendReadings(currentDraw);
 renderHistory();
 $("redrawRow").style.display = "block";
 $("resultPanel").scrollIntoView({ behavior: reduce? "auto": "smooth", block: "start"});
@@ -989,6 +991,182 @@ function p(n) { return (n < 10? "0": "") + n;}
 return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
 }
 
+// ===== 话题版解读（抽牌结果） =====
+// 问题：抽牌结果区的 78 张牌解读是写死的通用暖心文案（本来就是按感情写的），
+// 问考试还在讲“争执、保住这段关系”，一句都不提考试。
+// 改法：用户输入了问题再抽牌，解读就跟着问题话题走；没输入问题，保持通用暖心文案不变。
+// 顺序：先立刻用本地话题版显示（不让用户等），再在后台调 Worker 拿真 AI 版，
+// 拿到了就地替换文字，不重新翻牌；后端不通、超时、解析失败，就留着本地版。
+
+// 话题识别：和聊天框那套同一个思路（宠物最先认，再认考试/工作/健康，
+// 只有问到感情词才走爱情；都认不出走通用中性版，绝不默认爱情）。
+// 注意：爱情话题沿用原来的暖心文案（它本来就是按感情写的），这里不给爱情写新版。
+function detectDrawTopic(q) {
+var t = String(q || "");
+if (/狗|猫|宠物|狗狗|猫咪|汪星人|喵星人/.test(t)) return "pet";
+if (/考研|考试|学习|复习|备考|上岸|分数|院校|专业|成绩|学业|复试|初试|二战|三战/.test(t)) return "study";
+if (/工作|事业|面试|升职|加薪|老板|同事|财运|工资|收入|创业|生意|跳槽/.test(t)) return "work";
+if (/健康|身体|生病|难受|头疼|肚子疼|失眠|感冒|发烧|医院|看医生|疼|痛/.test(t)) return "health";
+if (/喜欢|爱|分手|复合|长远|走下去|结婚|男朋友|女朋友|老公|老婆|对象|前任|暧昧/.test(t)) return "love";
+return "general";
+}
+
+// 本地兜底：按话题 × 花色 × 正逆位，一句话。考试类只讲状态、节奏、临场注意点，
+// 绝对不断言能不能过、多少分；拿不准用“看着像/可能”。
+var TOPIC_SUIT_LINE = {
+study: {
+up: {major: "宝宝，整体看着还算顺，考前这阵子按自己的节奏来，别被别人的进度带跑，心稳了，发挥就稳。",
+cups: "宝宝，心态还算稳，别自己吓自己，考场上遇到不会的先跳过去，回头再想，会做的题先拿到手。",
+swords: "宝宝，思路挺清楚的，适合按计划往下走，考场上先易后难，卡住的题别死磕，先把会做的都拿到手。",
+wands: "宝宝，干劲不错，考前这股劲别泄了，每天保持做题的手感，进考场就像平时做练习一样。",
+pentacles: "宝宝，基础打得挺扎实，平时练的那些就是你的底气，考场上按平时来，一步一步写，别慌。"},
+rev: {major: "宝宝，整体有点卡，可能是心里绷得太紧了，先深呼吸，把最熟的那部分先过一遍，手感回来，心就定了。",
+cups: "宝宝，心态有点绷着了，越紧张越容易看错题，先稳住，做题前把题目读两遍，慢就是快。",
+swords: "宝宝，思路有点乱，可能是复习得太杂了，先别做新题了，把错题和公式过一遍，脑子清爽了再上考场。",
+wands: "宝宝，干劲不太足，别硬撑着熬夜了，睡好了第二天脑子才转得动，考前拼的不是谁熬得晚，是谁状态稳。",
+pentacles: "宝宝，基础有点不牢，考前别啃新知识了，把最常考、最熟的点再过一遍，抓大放小，别贪多。"}},
+pet: {
+up: {major: "宝宝，整体状态在往好的方向走，精神头还行，这几天多陪陪它就好。",
+cups: "宝宝，情绪挺稳的，愿意黏着你，这几天它挺安心的。",
+swords: "宝宝，精神还行，就是有点敏感，别吓着它，动作轻一点。",
+wands: "宝宝，精神头不错，爱跑爱玩，陪它多动动挺好的。",
+pentacles: "宝宝，吃得挺好，身体底子还行，继续按平时喂就行。"},
+rev: {major: "宝宝，整体状态有点卡，慢慢来，别催它，多留意吃饭和精神。",
+cups: "宝宝，情绪有点蔫，黏人或者躲着你，多陪陪它，别吓着它。",
+swords: "宝宝，最近有点紧张，容易受惊，给它个安静的地方待着。",
+wands: "宝宝，精神头不太足，跑不动，别逼它动，让它多歇歇。",
+pentacles: "宝宝，胃口或者身体要留意一下，吃得少了、拉得不对了就早点看医生，别拖。"}},
+work: {
+up: {major: "宝宝，整体在往好的方向走，机会在靠近，先把手头这件小事做好。",
+cups: "宝宝，和同事相处还算顺，有人愿意帮你，别客气，该开口就开口。",
+swords: "宝宝，思路挺清楚的，适合做决定，想好了就动手，别拖。",
+wands: "宝宝，干劲不错，适合往前推一把，趁热把想做的事推进去。",
+pentacles: "宝宝，钱和手头的事都稳住了，别乱花，稳稳地来。"},
+rev: {major: "宝宝，整体有点卡，先稳住，别急着做大决定，等局面明朗一点。",
+cups: "宝宝，和人打交道有点累，别往心里去，做好自己的事就行。",
+swords: "宝宝，思路有点乱，先别做大决定，把事情一件件理清楚再说。",
+wands: "宝宝，干劲不太足，别硬撑，先歇一歇，劲儿回来了再说。",
+pentacles: "宝宝，钱的事要留心，别乱花，先把账算清楚再决定。"}},
+health: {
+up: {major: "宝宝，身体底子还行，继续保持就好，睡觉吃饭都别凑合。",
+cups: "宝宝，心情稳住了，身体也会跟着稳，别想太多，好好睡一觉。",
+swords: "宝宝，头脑还算清楚，就是别熬夜，早点睡，脑子才转得动。",
+wands: "宝宝，精力还不错，适合动一动，出去走走，晒晒太阳。",
+pentacles: "宝宝，吃睡都还行，底子稳住了，继续按这个节奏来。"},
+rev: {major: "宝宝，身体最近有点累，先好好休息，别硬扛，难受了就去医院看看。",
+cups: "宝宝，心情有点压着，身体也跟着累，先放一放，别逼自己。",
+swords: "宝宝，最近有点焦虑，睡不好，要留心，实在难受就去看医生，别自己扛。",
+wands: "宝宝，精力不太够，别硬撑，该歇就歇，身体不是铁打的。",
+pentacles: "宝宝，吃睡不太规律，先把作息调回来，身体是本钱。"}},
+general: {
+up: {major: "宝宝，整体看着还算顺，先把眼前这一件小事做好，心定了，后面的路会清楚很多。",
+cups: "宝宝，心情还算稳，慢慢来，别急，事情一件一件做。",
+swords: "宝宝，思路挺清楚的，想好了就动手，别拖。",
+wands: "宝宝，干劲不错，适合往前推，趁热把事推进去。",
+pentacles: "宝宝，手头的事挺稳的，按部就班来就行。"},
+rev: {major: "宝宝，整体有点卡，先稳住，别急着下结论，等一等，局面会明朗一点。",
+cups: "宝宝，心情有点压着，别急，先歇一歇，缓过来了再说。",
+swords: "宝宝，思路有点乱，先别做大决定，把事情理清楚再说。",
+wands: "宝宝，干劲不太足，别硬撑，先歇一歇。",
+pentacles: "宝宝，手头的事要留心一点，别贪多，先把最要紧的做好。"}}
+};
+
+// 少数几张牌，通用暖心文案太偏感情，单独给一句话题版（目前只写了考试话题）。
+// 键是牌名，值按正/逆位各一句；没列到的牌走上面 TOPIC_SUIT_LINE。
+var TOPIC_CARD_LINE = {
+study: {
+"宝剑五": {up: "宝宝，别跟一道难题较劲，考场上赢了这一道、丢了后面三道不划算，先做会做的，卡住的先放一放，回头再看。",
+rev: "宝宝，之前那股较劲的劲儿在松了，挺好的，考试不是比谁硬扛，是比谁会取舍，会做的先拿下，不会的别恋战。"},
+"死神": {up: "宝宝，之前那套复习方法该翻篇了，换个更适合你的节奏，比如先刷错题再补新知识，旧方法放下，新的才进得来。",
+rev: "宝宝，你心里其实知道该换方法了，就是舍不得之前的投入，换个思路不亏，考前换方法，换的是效率。"},
+"星币八": {up: "宝宝，踏实练的样子最靠谱，考前就适合这样一遍遍磨，把常考的题型练到不用想就能下笔，功夫到了，考场上自然顺。",
+rev: "宝宝，别光顾着埋头刷题了，练得太多太杂反而倦，先停下来看看错在哪，方向对了，练才有用。"},
+"宝剑三": {up: "宝宝，最近可能有一次小考或者模拟考扎了你一下，别往心里去，疼一下是好事，它正好告诉你哪块还没补牢。",
+rev: "宝宝，之前那次没考好的劲儿在慢慢过去了，别总翻旧账，错题改完了就是你的分，往前看。"},
+"宝剑九": {up: "宝宝，最近是不是睡不好、总想着考试的事？别熬了，考前睡个好觉比多刷两道题管用，焦虑的事写下来，第二天再看就没那么吓人了。",
+rev: "宝宝，最焦虑的那阵子快过去了，今晚早点睡，明天按平时来，你准备得比你以为的要充分。"},
+"权杖十": {up: "宝宝，最近背的东西是不是太多了？别全往身上揽，考前抓重点，背熟高频的就行，剩下的随缘，轻装上阵才走得快。",
+rev: "宝宝，身上的担子在慢慢放下了，挺好的，考前别再给自己加任务了，会的已经会了，剩下的交给状态。"},
+"圣杯五": {up: "宝宝，别总盯着之前没考好的那次，丢掉的已经丢了，看看手里还剩什么，把能拿的分都拿到，就是赚。",
+rev: "宝宝，你正在从上次没考好的劲儿里走出来，别回头了，考场上只看眼前这张卷子，一道一道来。"},
+"高塔": {up: "宝宝，考前可能有个小意外，比如时间没安排好、或者一道题完全没见过，别慌，意外人人都会遇到，稳住心态，先做会做的。",
+rev: "宝宝，你其实已经察觉到复习计划有问题了，别硬撑着按旧计划走，赶紧调一调，临时改计划不丢人。"},
+"命运之轮": {up: "宝宝，运气这阵子在往你这边偏，考前保持住手感和作息，别做大改动，顺着这个势头进考场。",
+rev: "宝宝，最近状态有点起伏，别在这个节骨眼上换方法，先稳住，把每天该做的做完，等状态回来。"},
+"太阳": {up: "宝宝，这张牌看着挺亮的，考前保持这个状态，别熬夜、别焦虑，按平时来，正常发挥就是好发挥。",
+rev: "宝宝，开心劲儿最近有点不足，可能是太累了，考前先歇一歇，出去走走，状态回来比多刷题重要。"},
+"月亮": {up: "宝宝，心里有点没底很正常，别自己吓自己，考前把不确定的点列出来，一个一个过，雾散了，心就定了。",
+rev: "宝宝，让你不安的那块快要清楚了，之前看不清的知识点，考前再过一遍，知道了就不用怕了。"},
+"星币五": {up: "宝宝，最近是不是觉得时间不够用、或者资料没备齐？别慌，先把手头有的用好，缺的那一点，问问同学老师，别一个人扛。",
+rev: "宝宝，最缺的那阵子快过去了，资料、人、时间都在慢慢凑齐，考前别再为没准备好的地方焦虑，先把会的抓牢。"},
+"宝剑二": {up: "宝宝，考前可能在纠结先复习哪科、或者要不要换个方法，别僵在这儿，选一个先动起来，动起来了，答案就出来了。",
+rev: "宝宝，之前纠结的事快有答案了，复习到哪就考哪，别再来回换，定了就别改，改来改去最费时间。"}
+}
+};
+
+// 本地话题版解读：没填问题返回 null（用通用暖心文案）；爱情话题也返回 null
+// （暖心文案本来就是按感情写的）；其他话题返回一句话题版。
+// 返回 null 时调用方回落到牌自带的 wu/wr。
+function localTopicReading(draw, item) {
+if (!draw || !draw.question) return null;
+var topic = detectDrawTopic(draw.question);
+if (topic === "love") return null;
+var over = TOPIC_CARD_LINE[topic] && TOPIC_CARD_LINE[topic][item.card.name];
+if (over) return item.reversed ? (over.rev || over.up) : over.up;
+var map = TOPIC_SUIT_LINE[topic];
+if (!map) return null;
+var side = item.reversed ? map.rev : map.up;
+return side[item.card.suit] || side.major;
+}
+
+// 一张牌最终显示的解读：真 AI 版（draw.readings）> 本地话题版 > 通用暖心文案。
+function readingOf(draw, item, idx) {
+if (draw.readings && draw.readings[idx]) return draw.readings[idx];
+var local = localTopicReading(draw, item);
+if (local) return local;
+return item.reversed ? item.card.wr : item.card.wu;
+}
+
+// 后台调 Worker 拿真 AI 版话题解读（mode: "readings"，同一接口，不新建 Worker）。
+// 12 秒超时；拿到了就地替换详情区文字，不重新翻牌；拿不到就留着本地话题版。
+function fetchBackendReadings(draw) {
+var url = window.AI_BACKEND_URL || "";
+if (!url || !draw || !draw.question) return;
+var cards = draw.cards.map(function (it) {
+return { name: it.card.name, position: it.pos, reversed: !!it.reversed };
+});
+var ctrl = new AbortController();
+var timer = setTimeout(function () { ctrl.abort(); }, 12000);
+fetch(url, {
+method: "POST",
+headers: { "Content-Type": "application/json" },
+body: JSON.stringify({ question: draw.question, cards: cards, mode: "readings" }),
+signal: ctrl.signal
+}).then(function (r) { clearTimeout(timer); if (!r.ok) return null; return r.json(); })
+.then(function (d) {
+if (!d || !Array.isArray(d.readings) || d.readings.length !== draw.cards.length) return;
+var ok = d.readings.every(function (s) { return typeof s === "string" && s.trim().length >= 10; });
+if (!ok) return;
+// 只在用户还在看同一组牌时才替换，避免重抽后串到旧牌上
+if (typeof currentDraw !== "undefined" && currentDraw !== draw) return;
+draw.readings = d.readings.map(function (s) { return s.trim(); });
+updateDetailReadings(draw);
+}).catch(function () { clearTimeout(timer); /* 后端不通就留着本地话题版，不打扰用户 */ });
+}
+
+// 真 AI 版到了：只换详情区每张牌的解读文字（和关键词行），不重渲染、不重新翻牌。
+function updateDetailReadings(draw) {
+var list = $("detailList");
+if (!list) return;
+var warms = list.querySelectorAll(".d-warm");
+var kws = list.querySelectorAll(".d-kw");
+draw.cards.forEach(function (it, i) {
+if (warms[i]) warms[i].textContent = (POS_LEAD[it.pos] || "") + (draw.readings[i] || "");
+if (kws[i]) kws[i].style.display = "none";
+});
+}
+// ===== /话题版解读（抽牌结果） =====
+
 function renderDraw(draw) {
 $("resultPanel").classList.add("show");
 $("qText").textContent = draw.question? draw.question: "（未填问题）";
@@ -1001,7 +1179,10 @@ draw.cards.forEach(function (item, idx) {
 var c = item.card;
 var orientClass = item.reversed? "rev": "up";
 var orientText = item.reversed? "逆位": "正位";
-var warm = item.reversed? c.wr: c.wu;
+// 话题版解读（真 AI 版 > 本地话题版 > 通用暖心文案）；话题版/AI 版不配通用关键词，免得文不对题
+var topicLine = localTopicReading(draw, item);
+var hasAiReading = !!(draw.readings && draw.readings[idx]);
+var warm = hasAiReading ? draw.readings[idx] : (topicLine || (item.reversed? c.wr: c.wu));
 var kw = item.reversed? c.rev: c.up;
 var slot = document.createElement("div");
 slot.className = "slot";
@@ -1021,7 +1202,7 @@ li.innerHTML =
 '<div class="d-main"><span class="d-name serif">' + esc(c.name) +
 '<span class="d-orient ' + orientClass + '">' + orientText + '</span></span>' +
 '<div class="d-warm">' + esc(POS_LEAD[item.pos] || "") + esc(warm) + '</div>' +
-'<div class="d-kw"><span class="kw-label">关键词</span>' + esc(kw) + '</div></div>';
+((hasAiReading || topicLine) ? "" : '<div class="d-kw"><span class="kw-label">关键词</span>' + esc(kw) + '</div>') + '</div>';
 list.appendChild(li);
 
 (function (flipEl, delay) {
@@ -1086,8 +1267,8 @@ $("copyBtn").addEventListener("click", function () {
 if (!currentDraw) return;
 var parts = [];
 parts.push("宝宝，牌抽好了，我一张一张慢慢跟你说，你慢慢看。");
-currentDraw.cards.forEach(function (it) {
-var warm = it.reversed? it.card.wr: it.card.wu;
+currentDraw.cards.forEach(function (it, idx) {
+var warm = readingOf(currentDraw, it, idx);
 parts.push(it.pos + " · " + it.card.name + (it.reversed? "逆位": "正位") + "\n" + (POS_LEAD[it.pos] || "") + warm);
 });
 parts.push("整体看下来就是这样，宝宝。牌只能给你一个参考，日子还是要你们自己慢慢过，别急。有什么想再问的，随时来找我。");
@@ -1351,6 +1532,7 @@ var turns = 0, reviewAsked = false;
 // 部署好 Worker 后把地址填进来，例如 "https://tarot-chat.xxx.workers.dev/chat"；
 // 留空时只用本地规则引擎。Key 只存在 Worker 的 secret 里，绝不写进这个文件。
 var AI_BACKEND_URL = "https://tarot-chat.bob-tarot.workers.dev/chat";
+window.AI_BACKEND_URL = AI_BACKEND_URL; // 抽牌结果也要调同一后端拿话题版解读
 var chatHistory = [];
 function callBackendAI(text) {
 if (!AI_BACKEND_URL) return Promise.resolve(null);

@@ -2,6 +2,8 @@
 // 作用：接收网站发来的 {question, cards, history}，拼上系统提示词调 DeepSeek，
 // 把回复返回给网站。API Key 不存在代码里，部署时用 wrangler secret 放进
 // 环境变量 DEEPSEEK_API_KEY（见 README.md）。
+// mode: "readings" 时只给每张牌写一句话题版解读，返回 {readings:[...]}，
+// 模型输出解析失败时返回 bad_readings，网站会回落到本地话题版，不卡住。
 // 系统提示词的完整版在 prompts/tarot-system-prompt.md，改完那边要同步改这里的 SYSTEM_PROMPT。
 
 const SYSTEM_PROMPT = `你是闲鱼店铺「小白羊心灵屋」的塔罗小助手，在店铺的抽牌网站上跟买家聊天。
@@ -51,8 +53,37 @@ const SYSTEM_PROMPT = `你是闲鱼店铺「小白羊心灵屋」的塔罗小助
 禁忌：不接健康、法律、投资类严肃问题，不给医疗、法律、投资建议；不说死、不恐吓；不替买家做决定；不知道的就说不知道、问清楚，不要硬编。
 `;
 
-const ALLOWED_ORIGINS = [
-  "https://bob-ui-coder.github.io",
+// 抽牌结果 · 话题版解读（mode: "readings" 专用出题指令）。
+// 注意：这不是 SYSTEM_PROMPT 的一部分，不写进 prompts/tarot-system-prompt.md 的提示词正文，
+// 两份 SYSTEM_PROMPT 仍保持逐字一致。只在 readings 模式下拼进 user 消息里。
+function readingsInstruction(n) {
+  return `这次不要聊天，只要给上面 ${n} 张牌各写一句简短解读，按下面要求输出：
+- 只输出一个 JSON 数组，数组里有 ${n} 条字符串，顺序和上面列出的牌完全一致，一条对应一张牌。不要输出任何其他文字，不要用 markdown 代码块包裹。
+- 每条 40-70 字，温柔口语，像在微信里跟买家说话，全程叫买家「宝宝」。
+- 每条只说这张牌跟买家问题最相关的一点，落在买家身上，结合问题的话题讲：考试就讲考试状态、做题节奏、临场发挥；感情就讲关系；工作就讲工作；宠物就讲宠物状态。不要把整张牌的牌义念一遍。
+- 考试类问题：绝对不要断言能不能过、多少分，只讲状态、节奏、临场注意点（比如别跟一道难题死磕、先做会做的、留时间检查），拿不准用「看着像」「可能」。
+- 不要写「先说结论」「提醒你一句」「三张连起来就是」「整体在往好的方向走」「按这个节奏就有戏」「别被焦虑带着走」。`;
+}
+
+// 从模型回复里抠出 JSON 数组：允许模型在数组前后多写一两句废话，
+// 但数组本身必须是合法 JSON、条数和牌数一致、每条 10-200 字，否则返回 null 走回落。
+function parseReadings(text, count) {
+  const start = text.indexOf("[");
+  const end = text.lastIndexOf("]");
+  if (start < 0 || end <= start) return null;
+  let arr;
+  try {
+    arr = JSON.parse(text.slice(start, end + 1));
+  } catch (e) {
+    return null;
+  }
+  if (!Array.isArray(arr) || arr.length !== count) return null;
+  const clean = arr.map((s) => String(s || "").trim());
+  if (clean.some((s) => s.length < 10 || s.length > 200)) return null;
+  return clean;
+}
+
+const ALLOWED_ORIGINS = [  "https://bob-ui-coder.github.io",
   "http://localhost:8000",
   "http://127.0.0.1:8000",
 ];
@@ -127,6 +158,9 @@ export default {
     if (!question) return jsonResponse({ error: "empty_question" }, 400, origin);
     const cards = Array.isArray(body.cards) ? body.cards.slice(0, 5) : [];
     const history = Array.isArray(body.history) ? body.history.slice(-6) : [];
+    const mode = String(body.mode || "chat");
+    const isReadings = mode === "readings";
+    if (isReadings && !cards.length) return jsonResponse({ error: "no_cards" }, 400, origin);
 
     const cardText = cards.length
       ? "买家刚抽到的牌（按牌位顺序）：\n" + cards.map((c) => {
@@ -137,11 +171,14 @@ export default {
         }).join("\n")
       : "买家这次还没抽牌。先引导他抽一组牌，或先问清问题，不要凭空编牌。";
 
+    const userContent = isReadings
+      ? `${cardText}\n\n买家的问题：${question}\n\n${readingsInstruction(cards.length)}`
+      : `${cardText}\n\n买家的问题：${question}`;
     const messages = [
       { role: "system", content: SYSTEM_PROMPT },
-      ...history.filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
-        .map((m) => ({ role: m.role, content: m.content.slice(0, 1000) })),
-      { role: "user", content: `${cardText}\n\n买家的问题：${question}` },
+      ...(isReadings ? [] : history.filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+        .map((m) => ({ role: m.role, content: m.content.slice(0, 1000) }))),
+      { role: "user", content: userContent },
     ];
 
     const ctrl = new AbortController();
@@ -158,7 +195,7 @@ export default {
           model: "deepseek-chat",
           messages,
           temperature: 0.8,
-          max_tokens: 600,
+          max_tokens: isReadings ? 800 : 600,
         }),
         signal: ctrl.signal,
       });
@@ -173,6 +210,11 @@ export default {
     const data = await resp.json();
     const reply = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content || "").trim();
     if (!reply) return jsonResponse({ error: "empty_reply" }, 502, origin);
+    if (isReadings) {
+      const readings = parseReadings(reply, cards.length);
+      if (!readings) return jsonResponse({ error: "bad_readings" }, 502, origin);
+      return jsonResponse({ readings }, 200, origin);
+    }
     return jsonResponse({ reply }, 200, origin);
   },
 };
