@@ -179,18 +179,24 @@ from { margin-left: -5px;} to { margin-left: 5px;}
 
 .draw-btn {
 margin-top: 14px;
+display: block; width: 100%;
 appearance: none; border: 0; cursor: pointer;
-background: linear-gradient(160deg, var(--plum), var(--plum-deep));
-color: var(--btn-ink);
+background: linear-gradient(160deg, #f0d48a, var(--gold-soft) 45%, var(--gold));
+color: #33203a;
 font-family: inherit;
-font-size: 18px; font-weight: 700; letter-spacing:.14em;
-padding: 14px 44px;
+font-size: 22px; font-weight: 800; letter-spacing:.18em;
+padding: 18px 44px;
 border-radius: 999px;
-box-shadow: 0 10px 24px rgba(51, 32, 58,.35), inset 0 0 0 1.5px var(--gold-soft);
-min-height: 52px;
+box-shadow: 0 12px 28px rgba(169, 126, 47,.45), 0 0 0 2px rgba(240, 212, 138,.55), inset 0 0 0 1.5px rgba(255,255,255,.55);
+min-height: 64px;
+animation: draw-glow 2.4s ease-in-out infinite;
+}
+@keyframes draw-glow {
+0%, 100% { box-shadow: 0 12px 28px rgba(169, 126, 47,.45), 0 0 0 2px rgba(240, 212, 138,.55), inset 0 0 0 1.5px rgba(255,255,255,.55);}
+50% { box-shadow: 0 12px 32px rgba(169, 126, 47,.6), 0 0 22px 4px rgba(240, 212, 138,.55), inset 0 0 0 1.5px rgba(255,255,255,.55);}
 }
 .draw-btn:active { transform: translateY(1px);}
-.draw-btn:disabled { opacity:.55; cursor: wait; transform: none;}
+.draw-btn:disabled { opacity:.55; cursor: wait; transform: none; animation: none;}
 .redraw-row { margin-top: 10px;}
 .ghost-btn {
 appearance: none; cursor: pointer;
