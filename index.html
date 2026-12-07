@@ -567,6 +567,18 @@ header.intro h1 { font-size: 26px;}
 <li>牌只给你指方向，最后怎么选还是宝宝自己拿主意，牌说的都是可能、不是定数</li>
 <li>你跟我讲的事我不会往外说，聊天内容只留在咱们俩之间</li>
 </ul>
+<img id="rulesPosterImg" alt="小猫占卜屋价格与须知" style="width:100%;border-radius:12px;margin:16px 0 4px;display:block" />
+<script>
+// 须知海报图：GitHub push-files 推不了二进制，改走 base64 文本 + JS（与 78 张牌图 .b64 加载方式一致）
+(function () {
+  var img = document.getElementById("rulesPosterImg");
+  if (!img) return;
+  fetch("rules-poster.b64").then(function (r) { return r.ok ? r.text() : ""; }).then(function (txt) {
+    txt = (txt || "").replace(/\s+/g, "");
+    if (txt) img.src = "data:image/webp;base64," + txt;
+  }).catch(function () { /* 海报加载失败不影响其余功能 */ });
+})();
+</script>
 </section>
 
 <section class="panel" id="chatPanel" aria-label="和 AI 聊聊">
