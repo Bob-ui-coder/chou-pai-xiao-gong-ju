@@ -36,7 +36,10 @@
     border: 1px solid #e8ddd8; color: #999; }
   .badge.done { color: #8e6bb8; border-color: #8e6bb8; }
   .empty { font-size: 14px; color: #aaa; padding: 12px 4px; }
-  .back { display: inline-block; font-size: 14px; color: #8e6bb8; text-decoration: none; margin-bottom: 10px; }
+  textarea { width: 100%; min-height: 150px; padding: 11px 12px; font-size: 15px; line-height: 1.7;
+    border: 1px solid #e8ddd8; border-radius: 10px; background: #fff; color: #333; outline: none;
+    font-family: inherit; resize: vertical; }
+  textarea:focus { border-color: #c9a0c9; }
   .detail .q { font-size: 18px; font-weight: 700; line-height: 1.4; }
   .detail .c { font-size: 14px; color: #888; margin-top: 6px; line-height: 1.6; }
   .status { display: flex; gap: 6px; margin-top: 14px; align-items: center; flex-wrap: wrap; }
@@ -218,6 +221,22 @@ function renderDetail(app, cl) {
   var c = document.createElement("div"); c.className = "c"; c.textContent = cl.cardsText || "";
   box.appendChild(q); box.appendChild(c);
   (cl.photos || []).forEach(function (p) { box.appendChild(photoImg(p)); });
+  var rlab = document.createElement("label"); rlab.textContent = "解读";
+  var rta = document.createElement("textarea");
+  rta.id = "readingInput";
+  rta.placeholder = "把发给客户的解读粘贴到这里，保存后就存在这个客户的页面里";
+  rta.value = cl.reading || "";
+  box.appendChild(rlab); box.appendChild(rta);
+  var rrow = document.createElement("div"); rrow.className = "row";
+  var saveR = document.createElement("button");
+  saveR.type = "button"; saveR.className = "primary"; saveR.textContent = "保存解读";
+  saveR.onclick = function () {
+    cl.reading = document.getElementById("readingInput").value;
+    saveClients(clients);
+    toast("解读已保存");
+  };
+  rrow.appendChild(saveR);
+  box.appendChild(rrow);
   var st = document.createElement("div"); st.className = "status";
   ["进行中", "已发解读", "已完成"].forEach(function (s) {
     var b = document.createElement("button");
