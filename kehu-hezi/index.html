@@ -68,7 +68,9 @@ var PHOTOS3 = [
   { slug: "photo-7c3c94f8", cards: "皇帝逆位 · 权杖二逆位 · 宝剑四逆位", chunks: 3 },
   { slug: "photo-9591cc69", cards: "星星逆位 · 星币国王正位 · 宝剑十正位", chunks: 3 },
   { slug: "photo-ad5b5419", cards: "权杖十逆位 · 权杖三正位 · 权杖国王正位", chunks: 3 },
-  { slug: "photo-d19a0fa2", cards: "宝剑七正位 · 战车逆位 · 圣杯三正位", chunks: 3 }
+  { slug: "photo-d19a0fa2", cards: "宝剑七正位 · 战车逆位 · 圣杯三正位", chunks: 3 },
+  { slug: "photo-800c1449", cards: "权杖王后逆位 · 宝剑侍从逆位 · 魔术师正位", chunks: 4 },
+  { slug: "photo-d54798f5", cards: "宝剑五正位 · 星币骑士逆位 · 圣杯六逆位", chunks: 4 }
 ];
 var PHOTOS1 = [
   { slug: "photo-1b5a6c9e", cards: "圣杯侍从逆位", chunks: 2 },
@@ -207,7 +209,7 @@ function renderList(app) {
     '<label>解读</label><textarea id="draftReading" placeholder="问题填好、牌抽好，点下面“AI 生成解读”，解读就出来了，不用自己粘贴"></textarea>' +
     '<div class="row"><button type="button" id="genBtn">AI 生成解读</button></div>' +
     '<div class="row"><button type="button" class="primary" id="addBtn">添加客户</button></div>' +
-    '<p class="hint">照片就是你之前拍的原图整张，三张牌 8 组、单张 5 张，点随机抽就挑一张出来，不裁切。解读是真 AI 现写的，生成后可以再改。</p>';
+    '<p class="hint">照片就是你之前拍的原图整张，三张牌 10 组、单张 5 张，点随机抽就挑一张出来，不裁切。解读是真 AI 现写的，生成后可以再改。</p>';
   app.appendChild(form);
 
   var pv = form.querySelector("#preview");
