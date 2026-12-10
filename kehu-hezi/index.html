@@ -114,6 +114,57 @@ function saveClients(list) {
 var clients = loadClients();
 if (!clients) { clients = SEED.slice(); saveClients(clients); }
 var draft = null, draftKind = "three";
+var draftReading = "";
+
+// 真 AI 后端：抽牌网站同款 Cloudflare Worker（DeepSeek），线上跑的是聊天版，
+// 盒子用“请直接写完整解读”的方式调它，不动 Worker、不重部署。
+var AI_URL = "https://tarot-chat.bob-tarot.workers.dev/chat";
+function parseCards(cardsText) {
+  return String(cardsText || "").split("·").map(function (s) { return s.trim(); }).filter(Boolean)
+    .map(function (s, i) {
+      var rev = /逆位$/.test(s);
+      return { name: s.replace(/正位$|逆位$/, ""), position: "第" + (i + 1) + "张", reversed: rev };
+    });
+}
+// 去掉模型习惯性追问的结尾句，解读本身不该以提问收尾
+function cleanReading(text) {
+  var t = String(text || "").trim();
+  var parts = t.split(/(?<=[。！？\n])/);
+  while (parts.length > 1) {
+    var last = parts[parts.length - 1].trim();
+    if (!last) { parts.pop(); continue; }
+    if (/[？?]$/.test(last)) { parts.pop(); continue; }
+    break;
+  }
+  return parts.join("").trim();
+}
+function genReading(q, cardsText, btn, onOk, onFail) {
+  if (!q || !cardsText) { toast("先填问题、抽好牌，再点生成"); return; }
+  var oldText = btn.textContent;
+  btn.disabled = true; btn.textContent = "生成中…";
+  var ctrl = new AbortController();
+  var timer = setTimeout(function () { ctrl.abort(); }, 20000);
+  var ask = "客户问：" + q + "。抽到的牌（按顺序）：" + cardsText +
+    "。请直接写一段完整解读发给客户：先一句简短结论，再按顺序逐张牌各写一两句口语化短句，最后一段简短祝福。" +
+    "称呼客户为宝宝，语气温柔，不要说教，不要承诺具体时间和结果，不要给概率数字，不要追问。";
+  fetch(AI_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question: ask, cards: parseCards(cardsText), history: [] }),
+    signal: ctrl.signal
+  }).then(function (r) { clearTimeout(timer); if (!r.ok) throw new Error("http " + r.status); return r.json(); })
+  .then(function (d) {
+    var reply = d && typeof d.reply === "string" ? cleanReading(d.reply) : "";
+    if (!reply) throw new Error("empty");
+    onOk(reply);
+  }).catch(function () {
+    clearTimeout(timer);
+    toast("AI 现在连不上，晚点再点一次，或来聊天里找我写");
+    if (onFail) onFail();
+  }).finally(function () {
+    btn.disabled = false; btn.textContent = oldText;
+  });
+}
 
 function toast(msg) {
   var t = document.getElementById("toast");
@@ -153,8 +204,10 @@ function renderList(app) {
     '<button type="button" id="redraw" style="display:none">换一组</button>' +
     '</div>' +
     '<div class="preview" id="preview"></div>' +
+    '<label>解读</label><textarea id="draftReading" placeholder="问题填好、牌抽好，点下面“AI 生成解读”，解读就出来了，不用自己粘贴"></textarea>' +
+    '<div class="row"><button type="button" id="genBtn">AI 生成解读</button></div>' +
     '<div class="row"><button type="button" class="primary" id="addBtn">添加客户</button></div>' +
-    '<p class="hint">照片就是你之前拍的原图整张，三张牌 8 组、单张 5 张，点随机抽就挑一张出来，不裁切。</p>';
+    '<p class="hint">照片就是你之前拍的原图整张，三张牌 8 组、单张 5 张，点随机抽就挑一张出来，不裁切。解读是真 AI 现写的，生成后可以再改。</p>';
   app.appendChild(form);
 
   var pv = form.querySelector("#preview");
@@ -166,20 +219,35 @@ function renderList(app) {
     rb.style.display = "";
     rb.textContent = draftKind === "one" ? "换一张" : "换一组";
   }
+  if (draftReading) form.querySelector("#draftReading").value = draftReading;
   form.querySelector("#draw1").onclick = function () { doDraw(PHOTOS1, "one"); };
   form.querySelector("#draw3").onclick = function () { doDraw(PHOTOS3, "three"); };
   form.querySelector("#redraw").onclick = function () {
     doDraw(draftKind === "one" ? PHOTOS1 : PHOTOS3, draftKind);
   };
+  form.querySelector("#genBtn").onclick = function () {
+    var qv = form.querySelector("#q").value.trim();
+    var ctv = form.querySelector("#cardsText").value.trim();
+    var btn = form.querySelector("#genBtn");
+    genReading(qv, ctv, btn, function (reply) {
+      draftReading = reply;
+      form.querySelector("#draftReading").value = reply;
+      toast("解读生成好了，可以再改");
+    });
+  };
+  form.querySelector("#draftReading").addEventListener("input", function (ev) {
+    draftReading = ev.target.value;
+  });
   form.querySelector("#addBtn").onclick = function () {
     var qv = form.querySelector("#q").value.trim();
     var ctv = form.querySelector("#cardsText").value.trim();
     if (!qv) { form.querySelector("#q").focus(); return; }
     clients.unshift({
       id: uid(), q: qv, cardsText: ctv,
-      photos: draft ? [draft] : [], status: "进行中"
+      photos: draft ? [draft] : [], status: "进行中",
+      reading: draftReading || ""
     });
-    draft = null;
+    draft = null; draftReading = "";
     saveClients(clients);
     render();
     toast("已添加");
@@ -224,7 +292,7 @@ function renderDetail(app, cl) {
   var rlab = document.createElement("label"); rlab.textContent = "解读";
   var rta = document.createElement("textarea");
   rta.id = "readingInput";
-  rta.placeholder = "把发给客户的解读粘贴到这里，保存后就存在这个客户的页面里";
+  rta.placeholder = "点下面“AI 生成解读”，解读就自动写好了，也可以自己改";
   rta.value = cl.reading || "";
   box.appendChild(rlab); box.appendChild(rta);
   var rrow = document.createElement("div"); rrow.className = "row";
@@ -236,6 +304,17 @@ function renderDetail(app, cl) {
     toast("解读已保存");
   };
   rrow.appendChild(saveR);
+  var genR = document.createElement("button");
+  genR.type = "button"; genR.textContent = "AI 生成解读";
+  genR.onclick = function () {
+    genReading(cl.q, cl.cardsText, genR, function (reply) {
+      cl.reading = reply;
+      saveClients(clients);
+      document.getElementById("readingInput").value = reply;
+      toast("解读生成好了，已保存");
+    });
+  };
+  rrow.appendChild(genR);
   box.appendChild(rrow);
   var st = document.createElement("div"); st.className = "status";
   ["进行中", "已发解读", "已完成"].forEach(function (s) {
